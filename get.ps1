@@ -9,6 +9,8 @@
 #   FALCOSENSE_VERSION  specific release (e.g. 1.2.0) instead of the latest
 #   FALCOSENSE_TOKEN    GitHub token with read access - REQUIRED while the repo is private
 #   FALCOSENSE_REPO     owner/name override
+#   FALCOSENSE_ROLLBACK=1      undo the last update (keeps your current data)
+#   FALCOSENSE_RESTORE_DATA=1  with ROLLBACK: also put the data back to how it was before that update
 function Install-FalcoSense {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
@@ -20,6 +22,15 @@ function Install-FalcoSense {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) { throw 'Run this in an elevated PowerShell (right-click PowerShell > Run as administrator).' }
     if (-not [Environment]::Is64BitOperatingSystem) { throw '64-bit Windows is required.' }
+
+    if ($env:FALCOSENSE_ROLLBACK -eq '1') {
+        $updater = Join-Path $installDir 'bin\update.ps1'
+        if (-not ((Test-Path $updater) -and (Select-String -Quiet -SimpleMatch '-Rollback' $updater))) { throw 'This installation has no rollback yet (it comes with the next update).' }
+        $extra = @('-Rollback'); if ($env:FALCOSENSE_RESTORE_DATA -eq '1') { $extra += '-WithData' }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updater @extra
+        if ($LASTEXITCODE -ne 0) { throw "Rollback did not complete (exit $LASTEXITCODE) - see the messages above." }
+        return
+    }
 
     $headers = @{ 'User-Agent' = 'falcosense-get' }
     if ($env:FALCOSENSE_TOKEN) { $headers['Authorization'] = "Bearer $($env:FALCOSENSE_TOKEN)" }
@@ -49,7 +60,20 @@ function Install-FalcoSense {
 
         if ($update) {
             Write-Host 'Existing install found - applying signed update (automatic rollback if the new version is unhealthy)...'
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'bin\update.ps1') (Join-Path $work $pkg.name)
+            # Use the updater that ships in the new package (it may protect more than the installed
+            # one), but only after the installed updater has verified the package's signature.
+            $updater = Join-Path $installDir 'bin\update.ps1'
+            $file = Join-Path $work $pkg.name
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updater -Check $file | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'The package failed verification.' }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($file)
+            try {
+                $entry = $zip.GetEntry('payload/bin/update.ps1')
+                if ($entry) { $updater = Join-Path $work 'update.ps1'; [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $updater) }
+            }
+            finally { $zip.Dispose() }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updater $file
             if ($LASTEXITCODE -ne 0) { throw "Update failed (exit $LASTEXITCODE) - see the messages above." }
         } else {
             Write-Host 'Fresh install...'
