@@ -9,8 +9,6 @@
 #   FALCOSENSE_VERSION  specific release (e.g. 1.2.0) instead of the latest
 #   FALCOSENSE_TOKEN    GitHub token with read access - REQUIRED while the repo is private
 #   FALCOSENSE_REPO     owner/name override
-#   FALCOSENSE_ROLLBACK=1      undo the last update (keeps your current data)
-#   FALCOSENSE_RESTORE_DATA=1  with ROLLBACK: also put the data back to how it was before that update
 function Install-FalcoSense {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
@@ -22,15 +20,6 @@ function Install-FalcoSense {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdmin) { throw 'Run this in an elevated PowerShell (right-click PowerShell > Run as administrator).' }
     if (-not [Environment]::Is64BitOperatingSystem) { throw '64-bit Windows is required.' }
-
-    if ($env:FALCOSENSE_ROLLBACK -eq '1') {
-        $updater = Join-Path $installDir 'bin\update.ps1'
-        if (-not ((Test-Path $updater) -and (Select-String -Quiet -SimpleMatch '-Rollback' $updater))) { throw 'This installation has no rollback yet (it comes with the next update).' }
-        $extra = @('-Rollback'); if ($env:FALCOSENSE_RESTORE_DATA -eq '1') { $extra += '-WithData' }
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updater @extra
-        if ($LASTEXITCODE -ne 0) { throw "Rollback did not complete (exit $LASTEXITCODE) - see the messages above." }
-        return
-    }
 
     $headers = @{ 'User-Agent' = 'falcosense-get' }
     if ($env:FALCOSENSE_TOKEN) { $headers['Authorization'] = "Bearer $($env:FALCOSENSE_TOKEN)" }
