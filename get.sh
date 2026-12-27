@@ -10,6 +10,8 @@
 #   FALCOSENSE_VERSION=1.2.0   install a specific release instead of the latest
 #   FALCOSENSE_TOKEN=ghp_...   GitHub token with read access - REQUIRED while the repo is private
 #   FALCOSENSE_REPO=owner/name override the repository
+#   FALCOSENSE_ROLLBACK=1      undo the last update (keeps your current data)
+#   FALCOSENSE_RESTORE_DATA=1  with ROLLBACK: also put the data back to how it was before that update
 # Everything is wrapped in main() so a truncated download can never run half a script.
 main() {
     set -eu
@@ -21,6 +23,13 @@ main() {
     [ "$(id -u)" -eq 0 ] || { echo "Run as root:  curl -fsSL <url> | sudo bash"; exit 1; }
     [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = aarch64 ] || { echo "This installer is for 64-bit Raspberry Pi OS (aarch64). Found $(uname -s)/$(uname -m)."; exit 1; }
     for c in curl sha256sum unzip; do command -v "$c" >/dev/null || { echo "Missing '$c' - install it: sudo apt-get install -y $c"; exit 1; }; done
+
+    if [ "${FALCOSENSE_ROLLBACK:-}" = 1 ]; then
+        grep -q -- '--rollback' "$INSTALL_DIR/bin/update.sh" 2>/dev/null \
+            || { echo "This installation has no rollback yet (it comes with the next update)."; exit 1; }
+        if [ "${FALCOSENSE_RESTORE_DATA:-}" = 1 ]; then exec bash "$INSTALL_DIR/bin/update.sh" --rollback --with-data
+        else exec bash "$INSTALL_DIR/bin/update.sh" --rollback; fi
+    fi
 
     API="https://api.github.com/repos/$REPO/releases"
     [ "$VERSION" = latest ] && API="$API/latest" || API="$API/tags/v${VERSION#v}"
@@ -73,7 +82,14 @@ PY
 
     if [ "$MODE" = update ]; then
         echo "Existing install found - applying signed update (automatic rollback if the new version is unhealthy)..."
-        bash "$INSTALL_DIR/bin/update.sh" "$WORK/$PKG_NAME"
+        # Use the updater that ships in the new package (it may protect more than the installed
+        # one), but only after the installed updater has verified the package's signature.
+        UPDATER="$INSTALL_DIR/bin/update.sh"
+        bash "$UPDATER" --check "$WORK/$PKG_NAME" >/dev/null || { echo "The package failed verification."; exit 1; }
+        if unzip -q -j "$PKG_NAME" payload/bin/update.sh payload/bin/fs-status.py -d "$WORK/updater"; then
+            UPDATER="$WORK/updater/update.sh"
+        fi
+        bash "$UPDATER" "$WORK/$PKG_NAME"
     else
         echo "Fresh install..."
         unzip -q "$PKG_NAME" -d pkg
